@@ -21,8 +21,8 @@ export const INHERITABLE_MODES = [
 
 export type InheritableMode = (typeof INHERITABLE_MODES)[number];
 
-export function isInheritableMode(value: string): value is InheritableMode {
-	return (INHERITABLE_MODES as readonly string[]).includes(value);
+export function isInheritableMode(value: unknown): value is InheritableMode {
+	return typeof value === "string" && (INHERITABLE_MODES as readonly string[]).includes(value);
 }
 
 /**

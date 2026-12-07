@@ -24,7 +24,11 @@ import {
 
 import permissionModesExtension from "./index.ts"
 import { setConfigPath } from "./config.ts"
-import { writeProjectPermissionsFile } from "./permissions-loader.ts"
+import {
+	getProjectPermissionsDir,
+	getProjectPermissionsPath,
+	writeProjectPermissionsFile,
+} from "./permissions-loader.ts"
 import { setModelsPath } from "./profiles.ts"
 import {
 	listTrackedOutsideWrites,
@@ -153,7 +157,7 @@ function createFakePi(): FakePi {
 	const appendEntries: Array<{ type: string; data: unknown }> = []
 	const activeTools = ["read", "edit", "write", "bash", "grep", "find"]
 	const allTools = activeTools.map((name) => fakeToolInfo(name))
-	const flags: Record<string, boolean | string | undefined> = { "permission-mode": "ask" }
+	const flags: Record<string, boolean | string | undefined> = {}
 	const setModelCalls: Array<{ model: unknown }> = []
 	let thinkingLevel: FakeThinkingLevel = "off"
 	let sessionName: string | undefined
@@ -200,11 +204,8 @@ function createFakePi(): FakePi {
 		) {
 			tools.set(def.name, def as unknown as StoredFakeTool)
 		},
-		registerFlag(name: string, def: { default?: unknown }) {
-			// Always record the flag so the extension can read it via getFlag.
-			// Default is honored when provided.
-			if (def?.default !== undefined) flags[name] = def.default as boolean | string | undefined
-			else if (!(name in flags)) flags[name] = undefined
+		registerFlag(name: string, def: { default?: boolean | string }) {
+			if (!(name in flags)) flags[name] = def.default
 		},
 		getFlag(name: string) {
 			return flags[name]
@@ -2318,8 +2319,7 @@ describe("permission-modes: subagent inherits parent mode", () => {
 	it("child in inherited bypass allows mutating bash without UI", async () => {
 		process.env.PI_SUBAGENT_CHILD = "1"
 		process.env.PERMISSION_MODES_INHERITED_MODE = "bypass"
-		// Default flag is ask — inheritance must override for children.
-		pi.flags["permission-mode"] = undefined
+		pi.flags["permission-mode"] = "ask"
 		await pi.simulateSessionStart(process.cwd())
 		const ctx = makeCtx(pi, { cwd: process.cwd() }) // no ui
 		const result = await pi.simulateToolCall(
@@ -2334,6 +2334,139 @@ describe("permission-modes: subagent inherits parent mode", () => {
 		await pi.simulateSessionStart(process.cwd())
 		await pi.simulateCommand("bypass", "", makeCtx(pi, { cwd: process.cwd(), ui: {} }))
 		expect(process.env.PERMISSION_MODES_INHERITED_MODE).toBe("bypass")
+	})
+})
+
+describe("permission-modes: configured startup mode", () => {
+	let pi: FakePi
+	let tmp: string
+	let cwd: string
+	let configFile: string
+
+	beforeEach(() => {
+		pi = createFakePi()
+		tmp = mkdtempSync(join(tmpdir(), "pm-default-mode-"))
+		cwd = join(tmp, "project")
+		mkdirSync(cwd)
+		writeFileSync(join(cwd, "package.json"), "{}")
+		configFile = join(tmp, "permission-modes.json")
+		setConfigPath(configFile)
+		setModelsPath(join(tmp, "model-profiles.json"))
+		vi.stubEnv("PI_SUBAGENT_CHILD", "")
+		vi.stubEnv("PERMISSION_MODES_INHERITED_MODE", "")
+		delete process.env.PERMISSION_MODES_INHERITED_MODE
+		permissionModesExtension(makeFakePiForExtension(pi))
+	})
+
+	afterEach(() => {
+		vi.unstubAllEnvs()
+		rmSync(tmp, { recursive: true, force: true })
+	})
+
+	async function start(flag?: string | boolean, saved?: unknown, event = "session_start") {
+		if (flag !== undefined) pi.flags["permission-mode"] = flag
+		const entries = saved === undefined ? [] : [customMsg("modes", saved)]
+		const ctx = makeCtx(pi, { cwd, sessionManager: { getEntries: () => entries } })
+		await pi.handlers.get(event)![0]!({}, ctx)
+		return ctx
+	}
+
+	function expectMode(mode: string) {
+		expect(globalThis).toHaveProperty("__piPermissionModes.mode", mode)
+	}
+
+	it.each(["ask", "plan", "auto", "bypass"])("starts a new session in configured %s", async (defaultMode) => {
+		writeFileSync(configFile, JSON.stringify({ defaultMode }))
+		await start()
+		expectMode(defaultMode)
+	})
+
+	it.each(["ask", "default", "accept-edits", "typo", "", true])(
+		"does not use configured bypass with an explicit %j flag",
+		async (flag) => {
+			writeFileSync(configFile, JSON.stringify({ defaultMode: "bypass" }))
+			await start(flag)
+			expectMode("ask")
+		},
+	)
+
+	it("restores the saved mode ahead of the CLI flag and configured mode", async () => {
+		writeFileSync(configFile, JSON.stringify({ defaultMode: "bypass" }))
+		await start("auto", { currentMode: "plan" })
+		expectMode("plan")
+		await start(undefined, { currentMode: "normal" }, "session_tree")
+		expectMode("ask")
+	})
+
+	it("prefers recognized inheritance over saved mode, CLI flag, and config", async () => {
+		writeFileSync(configFile, JSON.stringify({ defaultMode: "bypass" }))
+		vi.stubEnv("PI_SUBAGENT_CHILD", "1")
+		vi.stubEnv("PERMISSION_MODES_INHERITED_MODE", "ask")
+		await start("auto", { currentMode: "plan" })
+		expectMode("ask")
+	})
+
+	it("uses the configured default when a recognized child has no inherited override", async () => {
+		writeFileSync(configFile, JSON.stringify({ defaultMode: "plan" }))
+		vi.stubEnv("PI_SUBAGENT_CHILD", "1")
+		await start()
+		expectMode("plan")
+	})
+
+	it("ignores an inherited mode without a recognized child marker", async () => {
+		writeFileSync(configFile, JSON.stringify({ defaultMode: "plan" }))
+		vi.stubEnv("PERMISSION_MODES_INHERITED_MODE", "bypass")
+		await start()
+		expectMode("plan")
+	})
+
+	it.each(["", "typo"])("does not fall back to bypass for a malformed inherited mode %j", async (mode) => {
+		writeFileSync(configFile, JSON.stringify({ defaultMode: "bypass" }))
+		vi.stubEnv("PI_SUBAGENT_CHILD", "1")
+		vi.stubEnv("PERMISSION_MODES_INHERITED_MODE", mode)
+		await start()
+		expectMode("ask")
+		await start(undefined, { currentMode: "plan" })
+		expectMode("plan")
+	})
+
+	it.each([null, { currentMode: "" }, { currentMode: true }])(
+		"does not fall back to bypass for malformed saved mode data %j",
+		async (saved) => {
+			writeFileSync(configFile, JSON.stringify({ defaultMode: "bypass" }))
+			await start(undefined, saved)
+			expectMode("ask")
+			await start("plan", saved)
+			expectMode("plan")
+		},
+	)
+
+	it.each(["{}", '{"defaultMode":"Auto"}', '{"defaultMode":"default"}', '{"defaultMode":null}', "null", "{"])(
+		"falls back to ask for missing or invalid config mode (%s)",
+		async (raw) => {
+			writeFileSync(configFile, raw)
+			await start()
+			expectMode("ask")
+		},
+	)
+
+	it("ignores project defaults when the global config file is missing", async () => {
+		mkdirSync(getProjectPermissionsDir(cwd), { recursive: true })
+		writeFileSync(getProjectPermissionsPath(cwd), JSON.stringify({ defaultMode: "bypass" }))
+		await start()
+		expectMode("ask")
+	})
+
+	it.each(["config", "CLI"])("bypass from %s skips rules and tracks outside writes", async (source) => {
+		writeFileSync(configFile, JSON.stringify({
+			defaultMode: source === "config" ? "bypass" : "ask",
+			permissions: { deny: ["Write"] },
+		}))
+		const ctx = await start(source === "CLI" ? "bypass" : undefined)
+		const file = join(tmp, "outside.txt")
+		writeFileSync(file, "original")
+		expect(await pi.simulateToolCall("write", { path: file }, ctx)).toBeUndefined()
+		expect(listTrackedOutsideWrites(cwd)).toMatchObject([{ originalPath: file, backupContent: "original" }])
 	})
 })
 
