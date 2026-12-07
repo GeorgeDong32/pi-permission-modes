@@ -128,6 +128,8 @@ import {
 } from "./permission-forwarding.ts";
 import {
   applyInheritedModeForChild,
+  isInheritableMode,
+  PERMISSION_MODES_INHERITED_MODE_ENV,
   publishInheritedPermissionMode,
 } from "./mode-inherit.ts";
 import {
@@ -1600,9 +1602,8 @@ export default function permissionModesExtension(pi: ExtensionAPI): void {
   // flag must use a distinct name to avoid being shadowed at parse time.
   pi.registerFlag("permission-mode", {
     description:
-      "Start in a permission mode: ask, plan, auto, or bypass (accepts 'default' as alias for 'ask')",
+      "Start in a permission mode: ask, plan, auto, or bypass ('default' and 'accept-edits' alias 'ask')",
     type: "string",
-    default: "ask",
   });
 
   pi.registerFlag("model-profile", {
@@ -2202,13 +2203,13 @@ export default function permissionModesExtension(pi: ExtensionAPI): void {
     // settings.json). Re-runs on /reload so a user-deleted file is recreated.
     modelProfileConfig = ensureModelProfilesConfig();
 
+    const config = loadPermissionModesConfig();
     const flag = pi.getFlag("permission-mode");
-    if (typeof flag === "string") {
-      if ((MODE_CYCLE as string[]).includes(flag)) {
-        currentMode = flag as Mode;
-      } else if (flag === "default" || flag === "accept-edits") {
-        currentMode = "ask";
-      }
+    let useConfiguredDefault = flag === undefined;
+    if (flag === undefined || flag === "default" || flag === "accept-edits") {
+      currentMode = "ask";
+    } else if (isInheritableMode(flag)) {
+      currentMode = flag;
     }
 
     // --model-profile <name>: validate and activate the named profile.
@@ -2231,7 +2232,7 @@ export default function permissionModesExtension(pi: ExtensionAPI): void {
       const modesData = readCustomEntryData(ctx.sessionManager, "modes");
       const last = modesData[modesData.length - 1] as
         | {
-            currentMode?: string;
+            currentMode?: unknown;
             planPhase?: string;
             planExecuting?: boolean;
             planTodos?: TodoItem[];
@@ -2239,14 +2240,11 @@ export default function permissionModesExtension(pi: ExtensionAPI): void {
             activeProfile?: string;
           }
         | undefined;
-      if (last) {
-        let m = last.currentMode;
-        if (m) {
-          if (m === "normal") m = "default";      // legacy (v0.x)
-          if (m === "default") m = "ask";          // v1.0.0 → v2.0.0 rename
-          if (m === "accept-edits") m = "ask";
-          if ((MODE_CYCLE as string[]).includes(m)) currentMode = m as PermissionMode;
-        }
+      if (last && typeof last === "object" && !Array.isArray(last)) {
+        const m = last.currentMode;
+        if (m !== undefined) useConfiguredDefault = false;
+        if (m === "normal" || m === "default" || m === "accept-edits") currentMode = "ask";
+        else if (isInheritableMode(m)) currentMode = m;
         if (typeof last.planPhase === "string")
           planPhase = last.planPhase as PlanPhase;
         if (typeof last.planExecuting === "boolean")
@@ -2257,6 +2255,8 @@ export default function permissionModesExtension(pi: ExtensionAPI): void {
           lastExtractedPlanHash = last.lastExtractedPlanHash;
         if (typeof last.activeProfile === "string")
           activeProfile = last.activeProfile;
+      } else if (last !== undefined) {
+        useConfiguredDefault = false;
       }
     } catch {
       /* ignore */
@@ -2266,14 +2266,23 @@ export default function permissionModesExtension(pi: ExtensionAPI): void {
     // set (wins over --permission-mode flag and session restore). Review
     // fan-out must not stay on ask while the parent is in bypass.
     const inherited = applyInheritedModeForChild();
-    if (inherited) currentMode = inherited;
+    if (inherited) {
+      currentMode = inherited;
+    } else if (
+      config.defaultMode &&
+      useConfiguredDefault &&
+      // A malformed override must not opt the session into a more permissive default.
+      !(isSubagentChildProcess() && process.env[PERMISSION_MODES_INHERITED_MODE_ENV] !== undefined)
+    ) {
+      currentMode = config.defaultMode;
+    }
 
     // Always publish so nested / later spawns see the effective mode.
     publishInheritedPermissionMode(currentMode);
     publishCapability({ mode: currentMode });
 
-    classifierConfig = resolveClassifierConfig(loadPermissionModesConfig());
-    autoModeConfig = resolveAutoModeConfig(loadPermissionModesConfig());
+    classifierConfig = resolveClassifierConfig(config);
+    autoModeConfig = resolveAutoModeConfig(config);
     if (currentMode === "auto") {
       classifierDenialState = createDenialTrackingState();
     }
