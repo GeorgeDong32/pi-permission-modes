@@ -39,6 +39,20 @@ When permission-modes would prompt and `!ctx.hasUI`:
 
 The interactive session writes `PERMISSION_MODES_INHERITED_MODE` (`ask` | `plan` | `auto` | `bypass`) into the process environment whenever the mode changes (and again on each `before_agent_start`). pi-subagents merges `process.env` into child spawns (and passes `--permission-mode` when that env is set), so headless children start in the **same mode** as the parent (e.g. parent bypass → child auto-approves; no approval popups).
 
+### Default startup mode (optional)
+
+Set `defaultMode` in `~/.pi/agent/permission-modes.json` (global only; projects cannot override it):
+
+```json
+{
+  "defaultMode": "plan"
+}
+```
+
+The accepted values are `ask`, `plan`, `auto`, and `bypass`. Startup uses the first applicable choice: a recognized child's inherited mode, the saved session mode, an explicit `--permission-mode` (including `ask` and its aliases), the configured default, then `ask`. An invalid `defaultMode` is ignored; a malformed override does not enable the configured fallback.
+
+`bypass` behaves exactly like `--permission-mode bypass`: it auto-approves tools, skips permission rules, and still tracks outside-cwd edits and writes for undo.
+
 ### Auto classifier (optional)
 
 Configure `~/.pi/agent/permission-modes.json`:
@@ -125,7 +139,7 @@ If the file doesn't exist on first install, the extension creates it for you (pr
 | Command | `/permissions` | list merged allow/deny/ask rules |
 | Command | `/outside-writes` | list tracked outside-cwd writes (read-only) |
 | Command | `/undo-outside-writes` | restore outside-cwd writes (selector, `all`, or `--list`) |
-| Flag | `--permission-mode <name>` | start in a mode (accepts `ask`, `plan`, `auto`, or `default` as alias; default `ask`) |
+| Flag | `--permission-mode <name>` | start in `ask`, `plan`, `auto`, or `bypass` (`default` and `accept-edits` are aliases for `ask`); overrides `defaultMode` |
 | Flag | `--model-profile <name>` | start with a named profile activated |
 
 > The start-mode flag is `--permission-mode` (not `--mode`) because pi already has a built-in `--mode` for output format (text/json/rpc).

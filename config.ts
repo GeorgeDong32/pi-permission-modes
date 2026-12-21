@@ -8,6 +8,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 
 import type { AutoModeRules } from "./classifier-prompt.ts"
+import { isInheritableMode, type InheritableMode } from "./mode-inherit.ts"
 
 export type ClassifierStage = "tool" | "single" | "fast" | "both" | "thinking"
 
@@ -34,6 +35,7 @@ export interface ClassifierConfig {
 }
 
 export interface PermissionModesConfig {
+	defaultMode?: InheritableMode
 	classifier?: Partial<ClassifierConfig>
 	/** CC auto-mode classifier allow / soft_deny / environment bullets. */
 	autoMode?: AutoModeRules
@@ -109,6 +111,8 @@ export function loadPermissionModesConfig(): PermissionModesConfig {
 		const raw = readFileSync(_configPath, "utf-8")
 		if (!raw.trim()) return {}
 		const config = JSON.parse(raw) as PermissionModesConfig
+		if (!config || typeof config !== "object" || Array.isArray(config)) return {}
+		if (!isInheritableMode(config.defaultMode)) delete config.defaultMode
 		configCache.set(_configPath, { mtimeMs: stat.mtimeMs, config })
 		return config
 	} catch (err) {
