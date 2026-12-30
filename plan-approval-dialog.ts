@@ -371,7 +371,7 @@ class PlanApprovalComponent implements Component {
     return this.cachedLines;
   }
 
-  private getPlanLines(width: number): string[] {
+  private getPlanLines(width: number): readonly string[] {
     const innerWidth = Math.max(20, width - 4);
     return this.markdown.render(innerWidth);
   }

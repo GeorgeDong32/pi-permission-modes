@@ -105,7 +105,7 @@ permission-modes/             # @georgedong32/permission-modes
 - **Snapshot cap at 100:** Long-running sessions in bypass mode that touch >100 outside-cwd paths will LRU-evict oldest snapshots.
 - The `--permission-mode` flag uses a distinct name because pi has a built-in `--mode` flag for output format (text/json/rpc). Do not rename it to `--mode`.
 - Auto mode **does not** send per-turn Continue follow-ups (removed in v2.0.0).
-- `typebox` is listed as a peer dep but not currently imported. It may be needed for future input validation.
+- `typebox` supplies `Type` for the tool schemas (`index.ts`, `classifier-tool.ts`). `@earendil-works/pi-ai` no longer re-exports it; pi's extension loader still maps the old import, so it loads on real pi but fails `npm run typecheck` and `npm test`.
 - **Model profile config path is `~/.pi/agent/model-profiles.json`**, NOT `models.json`. Pi uses the latter for custom provider definitions; using a different name avoids format conflict.
 - The `modelsPath` export is mutable via `setModelsPath(p)` to allow tests to redirect to a tmpdir fixture. Don't rely on assignment to the exported binding directly (ESM forbids it).
 - No `.env` / `.env.example` — this extension has no environment secrets.

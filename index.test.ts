@@ -64,6 +64,7 @@ function fakeToolInfo(name: string): ToolInfo {
 	return {
 		name,
 		description: `fake ${name} tool`,
+		exposure: "direct",
 		parameters: { type: "object", properties: {} } as ToolInfo["parameters"],
 		sourceInfo: {
 			path: `fake://${name}`,
@@ -97,8 +98,8 @@ interface FakePi extends ExtensionAPI {
 	flags: Record<string, boolean | string | undefined>
 	setModelCalls: Array<{ model: unknown }>
 	modelRegistry: { find: (provider: string, model: string) => unknown }
-	/** Redeclared loose: accepts every typed overload's (event, handler) pair. */
-	on(event: string, handler: Handler): void
+	/** Redeclared loose: accepts every typed overload's (event, handler) pair; returns the unsubscribe like Pi does. */
+	on(event: string, handler: Handler): () => void
 	/** Same generic shape as ExtensionAPI so the satisfies contract is exact. */
 	registerTool<TParams extends TSchema, TDetails = unknown, TState = any>(
 		tool: ToolDefinition<TParams, TDetails, TState>,
@@ -192,6 +193,11 @@ function createFakePi(): FakePi {
 			const list = handlers.get(event) ?? []
 			list.push(handler)
 			handlers.set(event, list)
+			return () => {
+				const current = handlers.get(event)
+				const index = current?.indexOf(handler) ?? -1
+				if (index >= 0) current!.splice(index, 1)
+			}
 		},
 		registerCommand(name: string, def: { handler: CommandHandler }) {
 			commands.set(name, def.handler)
@@ -248,19 +254,29 @@ function createFakePi(): FakePi {
 			_args: string[],
 			_options?: unknown,
 		): Promise<ExecResult> {
-			return {
-				exitCode: 0,
-				code: 0,
-				killed: false,
-				stdout: "",
-				stderr: "",
-			} as ExecResult
+			return { code: 0, killed: false, truncated: false, stdout: "", stderr: "" }
 		},
 		getCommands() {
 			return []
 		},
 		registerProvider(..._args: unknown[]) {},
 		unregisterProvider(_name: string) {},
+		registerToolRenderer(_resolver: unknown) {},
+		appendUsage(_record: unknown) {},
+		registerPendingNamespace(_namespace: unknown, _ready: unknown) {},
+		getPendingNamespaces() {
+			return []
+		},
+		getSettings() {
+			return {}
+		},
+		registerMcpServer(_name: string, _config: unknown) {},
+		unregisterMcpServer(_name: string) {},
+		getMcpServers() {
+			return []
+		},
+		registerVirtualModel(_model: unknown) {},
+		unregisterVirtualModel(_provider: string, _id: string) {},
 
 		// Test helpers
 		getToolCallHandler() {
