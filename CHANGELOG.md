@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.9.0] - 2026-12-30
+
+### Changed
+- **Built and tested against pi 1.12.0**: devDependencies move from `^0.85.1` to `^1.12.0`; the peer ranges stay `*`. `Type` for the tool schemas now comes from the `typebox` peer, because `@earendil-works/pi-ai` no longer re-exports it. 2.8.0 still loaded on current pi (pi's extension loader maps the old import), but the package could no longer be type-checked or tested against it.
+- `getPlanLines()` returns the read-only line list `Markdown.render()` yields on pi 1.12.0.
+
+### Changed (tests/tooling only)
+- The fake `ExtensionAPI` in `index.test.ts` implements the members pi added since 0.85.1, returns an unsubscribe from `on()`, and shapes tool infos and exec results like pi does now; the faux-provider smoke normalizes the context the way `modelRegistry.complete()` does.
 ## [2.8.0] - 2026-12-21
 
 ### Added
